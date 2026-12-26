@@ -50,6 +50,7 @@ def download_background_video(keyword, video_path="bg.mp4"):
         "q": keyword,
         "per_page": 5
     }
+
     res = requests.get(url, params=params).json()
     hits = res.get("hits", [])
 
