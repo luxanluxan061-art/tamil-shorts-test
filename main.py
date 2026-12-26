@@ -34,7 +34,13 @@ async def create_voiceover(text, output_audio="voice.mp3"):
 # 3. Pixabay மூலம் இலவச Vertical (9:16) வீடியோ பதிவிறக்கம்
 def download_background_video(keyword, output_video="bg.mp4"):
     api_key = os.environ["PIXABAY_API_KEY"]
-    url = f"https://pixabay.com{PIXABAY_API_KEY}&q={keyword}&orientation=vertical&per_page=5"
+    url = "https://pixabay.com"
+params = {
+    "key": PIXABAY_API_KEY,  # உங்கள் கோப்பில் API Key சேமிக்கப்பட்டுள்ள மாறியின் (variable) பெயரை இடவும்
+    "q": keyword,
+    "per_page": 5
+}
+res = requests.get(url, params=params).json()
     res = requests.get(url).json()
     hits = res.get("hits", [])
     if not hits:
