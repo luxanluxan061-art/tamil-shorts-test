@@ -44,7 +44,7 @@ async def create_voiceover(text, audio_path="voice.mp3"):
 
 # 4. Pixabay-யிலிருந்து Background வீடியோ பதிவிறக்குதல்
 def download_background_video(keyword, video_path="bg.mp4"):
-    url = "https://pixabay.com"
+    url = "https://pixabay.com" + "/api/videos/"
     params = {
         "key": PIXABAY_API_KEY,
         "q": keyword,
