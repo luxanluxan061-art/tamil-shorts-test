@@ -1,74 +1,105 @@
 import os
-import json
 import asyncio
 import requests
 import edge_tts
 from google import genai
 from moviepy.editor import VideoFileClip, AudioFileClip, concatenate_videoclips
 
-# 1. Gemini மூலம் தமிழ் Script மற்றும் Search Keyword உருவாக்குதல்
-def generate_tamil_script():
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+# 1. API Keys பெறுதல்
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY")
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+# 2. Gemini மூலம் தமிழ் ஸ்கிரிப்ட் மற்றும் ஆங்கில Keyword உருவாக்குதல்
+def generate_script():
     prompt = """
-    YouTube Shorts-க்காக 30 வினாடிகளில் சொல்லக்கூடிய ஒரு சுவாரஸ்யமான பொது அறிவு அல்லது தன்னம்பிக்கைத் தகவலை எளிய தமிழில் எழுது.
-    பதிலை கீழ்க்கண்ட JSON வடிவத்தில் மட்டும் கொடு:
-    {
-      "title": "வீடியோ தலைப்பு (தமிழில் #Shorts உடன்)",
-      "script": "பேச வேண்டிய முழுத் தமிழ் உரை மட்டும் (எந்த குறியீடுகளும் இன்றி)",
-      "keyword": "Pixabay-இல் வீடியோ தேட 2 ஆங்கில வார்த்தைகள் (உதாரணம்: nature sunrise)"
-    }
+    Create a short, inspiring 30-second motivational script in Tamil for YouTube Shorts.
+    Also provide ONE simple 2-word English search keyword for background video (e.g., nature sunrise, mountain clouds, ocean waves).
+    Reply strictly in this exact format:
+    KEYWORD: <english keyword>
+    SCRIPT: <tamil script>
     """
     response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model="gemini-2.5-flash",
         contents=prompt,
-        config={"response_mime_type": "application/json"}
     )
-    return json.loads(response.text)
+    text = response.text.strip()
+    keyword = "nature sunrise"
+    script = text
 
-# 2. Edge-TTS மூலம் இலவச தமிழ் AI குரல் உருவாக்குதல்
-async def create_voiceover(text, output_audio="voice.mp3"):
-    # ஆண் குரலுக்கு: ta-IN-ValluvarNeural | பெண் குரலுக்கு: ta-IN-PallaviNeural
-    communicate = edge_tts.Communicate(text, "ta-IN-ValluvarNeural")
-    await communicate.save(output_audio)
+    for line in text.splitlines():
+        if line.startswith("KEYWORD:"):
+            keyword = line.replace("KEYWORD:", "").strip()
+        elif line.startswith("SCRIPT:"):
+            script = line.replace("SCRIPT:", "").strip()
 
-# 3. Pixabay மூலம் இலவச Vertical (9:16) வீடியோ பதிவிறக்கம்
-def download_background_video(keyword, output_video="bg.mp4"):
-        url = "https://pixabay.com"
-        params = {
-            "key": PIXABAY_API_KEY,
-            "q": keyword,
-            "per_page": 5
-        }
-        res = requests.get(url, params=params).json()
-    res = requests.get(url).json()
+    if "SCRIPT:" in text:
+        script = text.split("SCRIPT:", 1)[1].strip()
+
+    return keyword, script
+
+# 3. Edge-TTS மூலம் தமிழ் குரல் (Audio) உருவாக்குதல்
+async def create_voiceover(text, audio_path="voice.mp3"):
+    communicate = edge_tts.Communicate(text, "ta-IN-PallaviNeural")
+    await communicate.save(audio_path)
+
+# 4. Pixabay-யிலிருந்து Background வீடியோ பதிவிறக்குதல்
+def download_background_video(keyword, video_path="bg.mp4"):
+    url = "https://pixabay.com"
+    params = {
+        "key": PIXABAY_API_KEY,
+        "q": keyword,
+        "per_page": 5
+    }
+    res = requests.get(url, params=params).json()
     hits = res.get("hits", [])
+
     if not hits:
-        res = requests.get(f"https://pixabay.com{api_key}&q=nature&orientation=vertical&per_page=5").json()
-        hits = res["hits"]
+        params["q"] = "nature"
+        res = requests.get(url, params=params).json()
+        hits = res.get("hits", [])
+
     video_url = hits[0]["videos"]["medium"]["url"]
     video_data = requests.get(video_url).content
-    with open(output_video, "wb") as f:
+    with open(video_path, "wb") as f:
         f.write(video_data)
 
-# 4. குரலையும் வீடியோவையும் இணைத்து Shorts உருவாக்குதல்
-def assemble_video(bg_path="bg.mp4", audio_path="voice.mp3", final_path="final_short.mp4"):
+# 5. குரல் மற்றும் வீடியோவை இணைத்து Shorts (9:16) உருவாக்குதல்
+def build_video(audio_path="voice.mp3", bg_path="bg.mp4", output_path="output.mp4"):
     audio = AudioFileClip(audio_path)
-    clip = VideoFileClip(bg_path)
-    
-    # குரலின் நீளத்திற்கு ஏற்ப வீடியோவை Loop செய்தல்
-    loops = int(audio.duration // clip.duration) + 1
-    final_clip = concatenate_videoclips([clip] * loops).subclip(0, audio.duration)
-    final_clip = final_clip.resize(height=1280)
-    final_clip = final_clip.crop(x_center=final_clip.w/2, width=720, height=1280)
-    final_clip = final_clip.set_audio(audio)
-    
-    final_clip.write_videofile(final_path, fps=24, codec="libx264", audio_codec="aac")
+    video = VideoFileClip(bg_path).without_audio()
+
+    if video.duration < audio.duration:
+        loops = int(audio.duration // video.duration) + 1
+        video = concatenate_videoclips([video] * loops)
+
+    video = video.subclip(0, audio.duration)
+
+    # 9:16 Vertical (Shorts) அளவிற்கு மாற்றுதல்
+    w, h = video.size
+    target_ratio = 9 / 16
+    new_w = int(h * target_ratio)
+    if new_w < w:
+        x_center = w // 2
+        video = video.crop(x1=x_center - new_w // 2, x2=x_center + new_w // 2)
+
+    video = video.resize((1080, 1920))
+    final_video = video.set_audio(audio)
+    final_video.write_videofile(output_path, fps=24, codec="libx264", audio_codec="aac")
 
 if __name__ == "__main__":
-    data = generate_tamil_script()
-    print("Title:", data["title"])
-    print("Script:", data["script"])
-    asyncio.run(create_voiceover(data["script"]))
-    download_background_video(data["keyword"])
-    assemble_video()
-    print("Video successfully generated: final_short.mp4")
+    print("Generating script...")
+    keyword, script = generate_script()
+    print("Keyword:", keyword)
+    print("Script:", script)
+
+    print("Generating voiceover...")
+    asyncio.run(create_voiceover(script))
+
+    print("Downloading background video...")
+    download_background_video(keyword)
+
+    print("Building final video...")
+    build_video()
+    print("Done! Saved as output.mp4")
