@@ -21,7 +21,7 @@ def generate_script():
     SCRIPT: <tamil script>
     """
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
     )
     text = response.text.strip()
@@ -31,8 +31,6 @@ def generate_script():
     for line in text.splitlines():
         if line.startswith("KEYWORD:"):
             keyword = line.replace("KEYWORD:", "").strip()
-        elif line.startswith("SCRIPT:"):
-            script = line.replace("SCRIPT:", "").strip()
 
     if "SCRIPT:" in text:
         script = text.split("SCRIPT:", 1)[1].strip()
