@@ -65,7 +65,7 @@ def download_background_video(keyword, video_path="bg.mp4"):
         f.write(video_data)
 
 # 5. குரல் மற்றும் வீடியோவை இணைத்து Shorts (9:16) உருவாக்குதல்
-def build_video(audio_path="voice.mp3", bg_path="bg.mp4", output_path="output.mp4"):
+def build_video(audio_path="voice.mp3", bg_path="bg.mp4", output_path="final_short.mp4"):
     audio = AudioFileClip(audio_path)
     video = VideoFileClip(bg_path).without_audio()
 
