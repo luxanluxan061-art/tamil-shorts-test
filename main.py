@@ -1,27 +1,33 @@
 import os
 import json
-import asyncio
+import random
 import requests
-import edge_tts
 from google import genai
-from moviepy.editor import VideoFileClip, AudioFileClip, CompositeAudioClip, concatenate_videoclips
+from moviepy.editor import VideoFileClip, AudioFileClip, concatenate_videoclips, concatenate_audioclips
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# 1. Gemini மூலம் 45-55 வினாடி காமெடி கார்ட்டூன் கதை & பல காட்சிகளுக்கான Keywords உருவாக்குதல்
-def generate_comedy_script():
+# 1. Gemini மூலம் 6 காட்சிகள் கொண்ட விலங்குகளின் குட்டி காமெடி கதை (Visual Story) உருவாக்குதல்
+def generate_animal_story():
     prompt = """
-    Write a hilarious, fast-paced, family-friendly comedy story script in Tamil for a 45 to 55-second YouTube Short that appeals to both kids and adults.
-    Use natural, lively spoken Tamil (colloquial style) with funny twists and punchlines.
-    Also provide 5 different simple 2-word English keywords for cartoon/animation background clips matching the scenes (e.g., funny cartoon, cute cat animation, cartoon running, funny dog, cartoon surprise).
+    Create a 6-scene visual comedy mini-story featuring cute and funny animals (like cats, dogs, monkeys, birds, pandas, or squirrels) for a 35-to-45-second silent YouTube Short (like Tom & Jerry style).
+    There is NO spoken dialogue. The story must flow logically from beginning, funny conflict, to a hilarious ending.
+    For each of the 6 scenes, give ONE simple 2-word English search query to find real cute/funny animal videos on Pixabay (avoid green screen).
     
-    Reply strictly in valid JSON format like this:
+    Reply strictly in valid JSON format:
     {
-      "keywords": ["funny cartoon", "cartoon animal", "cartoon running", "funny character", "cartoon laugh"],
-      "script": "Your full Tamil comedy story here..."
+      "story_title": "Short title",
+      "scenes": [
+        {"step": 1, "query": "cute cat sleeping", "duration": 6},
+        {"step": 2, "query": "funny bird flying", "duration": 6},
+        {"step": 3, "query": "cat jumping funny", "duration": 7},
+        {"step": 4, "query": "funny dog laughing", "duration": 6},
+        {"step": 5, "query": "cat running fast", "duration": 7},
+        {"step": 6, "query": "sleepy puppy cute", "duration": 6}
+      ]
     }
     """
     response = client.models.generate_content(
@@ -34,102 +40,126 @@ def generate_comedy_script():
     elif raw_text.startswith("```"):
         raw_text = raw_text.replace("```", "").strip()
         
-    data = json.loads(raw_text)
-    return data["keywords"], data["script"]
+    return json.loads(raw_text)
 
-# 2. Edge-TTS மூலம் உற்சாகமான ஆண் குரல் (Male Voice) உருவாக்குதல்
-async def create_voiceover(text, audio_path="voice.mp3"):
-    # ஆண் குரல் (Valluvar) மற்றும் சற்று வேகமான பேச்சு (+12% rate)
-    communicate = edge_tts.Communicate(text, "ta-IN-ValluvarNeural", rate="+12%")
-    await communicate.save(audio_path)
-
-# 3. Pixabay-யிலிருந்து 5 வெவ்வேறு கார்ட்டூன்/அனிமேஷன் கிளிப்களைப் பதிவிறக்குதல்
-def download_cartoon_clips(keywords):
+# 2. Pixabay-யிலிருந்து தரமான விலங்கு வீடியோக்களைப் பதிவிறக்குதல் (Green screen தவிர்த்து)
+def download_animal_clips(scenes):
     url = "https://pixabay.com" + "/api/videos/"
-    downloaded_files = []
+    downloaded = []
+    used_ids = set()
     
-    for idx, kw in enumerate(keywords):
+    for idx, scene in enumerate(scenes):
+        query = scene["query"]
+        duration = scene.get("duration", 6)
         params = {
             "key": PIXABAY_API_KEY,
-            "q": kw,
-            "video_type": "animation",
-            "per_page": 5
+            "q": query,
+            "video_type": "film",
+            "safesearch": "true",
+            "per_page": 10
         }
         res = requests.get(url, params=params).json()
         hits = res.get("hits", [])
         
-        # கார்ட்டூன் கிடைக்காவிட்டால் பொதுவான அனிமேஷன் தேடுதல்
         if not hits:
-            params["q"] = "cartoon"
+            params["q"] = "cute funny animal"
             res = requests.get(url, params=params).json()
             hits = res.get("hits", [])
             
-        if hits:
-            # ஒவ்வொரு காட்சிக்கும் வெவ்வேறு வீடியோவைத் தேர்ந்தெடுத்தல்
-            chosen_hit = hits[idx % len(hits)]
-            video_url = chosen_hit["videos"]["medium"]["url"]
+        chosen_hit = None
+        for hit in hits:
+            tags = hit.get("tags", "").lower()
+            if hit["id"] not in used_ids and "green screen" not in tags and "chroma" not in tags:
+                chosen_hit = hit
+                used_ids.add(hit["id"])
+                break
+                
+        if not chosen_hit and hits:
+            chosen_hit = random.choice(hits)
+            
+        if chosen_hit:
+            # High quality HD வீடியோவைத் தேர்ந்தெடுத்தல்
+            videos = chosen_hit["videos"]
+            video_url = videos.get("large", videos.get("medium"))["url"]
             video_data = requests.get(video_url).content
-            filename = f"clip_{idx}.mp4"
+            filename = f"animal_{idx}.mp4"
             with open(filename, "wb") as f:
                 f.write(video_data)
-            downloaded_files.append(filename)
+            downloaded.append((filename, duration))
             
-    return downloaded_files
+    return downloaded
 
-# 4. கிளிப்புகள், குரல் மற்றும் காமெடி பின்னணி இசையை (BGM) இணைத்தல்
-def build_comedy_video(clip_files, audio_path="voice.mp3", output_path="final_short.mp4"):
-    voice = AudioFileClip(audio_path)
-    total_duration = voice.duration
-    
-    # ஒவ்வொரு காட்சியும் எத்தனை வினாடிகள் ஓட வேண்டும் எனப் பிரித்தல்
-    clip_duration = total_duration / len(clip_files)
+# 3. தரமான பின்னணி இசையை (BGM) பெறுதல்
+def get_background_music(bgm_path="bgm.mp3"):
+    if os.path.exists(bgm_path):
+        return bgm_path
+    # GitHub-இல் bgm.mp3 இல்லையென்றால் இணையத்திலிருந்து இலவச காமெடி இசை பதிவிறக்குதல்
+    fallback_urls = [
+        "https://pixabay.com",
+        "https://pixabay.com"
+    ]
+    for music_url in fallback_urls:
+        try:
+            r = requests.get(music_url, timeout=15)
+            if r.status_code == 200 and len(r.content) > 10000:
+                with open(bgm_path, "wb") as f:
+                    f.write(r.content)
+                return bgm_path
+        except Exception:
+            continue
+    return None
+
+# 4. முழுத்திரை (Full Screen 1080x1920) மற்றும் தரமான இசையுடன் Shorts உருவாக்குதல்
+def build_animal_short(clip_list, output_path="final_short.mp4"):
     processed_clips = []
+    target_w, target_h = 1080, 1920
     
-    for file in clip_files:
-        clip = VideoFileClip(file).without_audio()
-        if clip.duration < clip_duration:
-            loops = int(clip_duration // clip.duration) + 1
+    for filename, target_dur in clip_list:
+        clip = VideoFileClip(filename).without_audio()
+        if clip.duration < target_dur:
+            loops = int(target_dur // clip.duration) + 1
             clip = concatenate_videoclips([clip] * loops)
-        clip = clip.subclip(0, clip_duration)
+        clip = clip.subclip(0, target_dur)
         
-        # 9:16 Vertical (Shorts) அளவிற்கு மாற்றுதல்
+        # முழுத்திரைக்கு (1080x1920) ஏற்றவாறு சரியாக Crop & Resize செய்தல்
         w, h = clip.size
-        target_ratio = 9 / 16
-        new_w = int(h * target_ratio)
-        if new_w < w:
-            x_center = w // 2
-            clip = clip.crop(x1=x_center - new_w // 2, x2=x_center + new_w // 2)
-        clip = clip.resize((1080, 1920))
+        scale = max(target_w / w, target_h / h)
+        clip = clip.resize(scale)
+        
+        new_w, new_h = clip.size
+        x_center = new_w / 2
+        y_center = new_h / 2
+        clip = clip.crop(
+            x1=x_center - target_w / 2,
+            y1=y_center - target_h / 2,
+            x2=x_center + target_w / 2,
+            y2=y_center + target_h / 2
+        )
         processed_clips.append(clip)
         
     final_video = concatenate_videoclips(processed_clips, method="compose")
+    total_duration = final_video.duration
     
-    # பின்னணி இசை (bgm.mp3) இருந்தால் 15% ஒலியளவில் (Volume) இணைத்தல்
-    if os.path.exists("bgm.mp3"):
-        bgm = AudioFileClip("bgm.mp3").volumex(0.15)
+    bgm_file = get_background_music()
+    if bgm_file and os.path.exists(bgm_file):
+        bgm = AudioFileClip(bgm_file).volumex(0.85)
         if bgm.duration < total_duration:
-            bgm_loops = int(total_duration // bgm.duration) + 1
-            bgm = concatenate_videoclips([bgm] * bgm_loops)
-        bgm = bgm.subclip(0, total_duration)
-        final_audio = CompositeAudioClip([voice, bgm])
-    else:
-        final_audio = voice
+            loops = int(total_duration // bgm.duration) + 1
+            bgm = concatenate_audioclips([bgm] * loops)
+        bgm = bgm.subclip(0, total_duration).audio_fadein(1.0).audio_fadeout(1.5)
+        final_video = final_video.set_audio(bgm)
         
-    final_video = final_video.set_audio(final_audio)
-    final_video.write_videofile(output_path, fps=24, codec="libx264", audio_codec="aac")
+    final_video.write_videofile(output_path, fps=30, codec="libx264", audio_codec="aac")
 
 if __name__ == "__main__":
-    print("Generating trending comedy cartoon script...")
-    keywords, script = generate_comedy_script()
-    print("Keywords:", keywords)
-    print("Script:", script)
+    print("Creating animal comedy mini-story...")
+    story = generate_animal_story()
+    print("Story Title:", story.get("story_title"))
+    print("Scenes:", story.get("scenes"))
     
-    print("Generating energetic male voiceover...")
-    asyncio.run(create_voiceover(script))
+    print("Downloading HD animal clips...")
+    clips = download_animal_clips(story["scenes"])
     
-    print("Downloading cartoon clips...")
-    clips = download_cartoon_clips(keywords)
-    
-    print("Building final comedy short...")
-    build_comedy_video(clips)
+    print("Building full-screen animal short...")
+    build_animal_short(clips)
     print("Done! Saved as final_short.mp4")
